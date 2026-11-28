@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>مبدل PMX به BPMN 2.0</title>
+    <script src="https://unpkg.com/bpmn-js@17.11.1/dist/bpmn-navigated-viewer.production.min.js"></script>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: Tahoma, "Segoe UI", sans-serif; background: #f4f6f9; color: #1e293b; }
+      .shell { max-width: 1200px; margin: 0 auto; padding: 20px; }
+      header { display: flex; justify-content: space-between; align-items: center; background: #0f172a; color: #fff; padding: 18px 22px; border-radius: 10px; margin-bottom: 18px; }
+      header h1 { margin: 0 0 4px; font-size: 20px; }
+      header p { margin: 0; color: #94a3b8; font-size: 13px; }
+      .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+      .dropzone { border: 2px dashed #94a3b8; border-radius: 8px; padding: 24px; text-align: center; cursor: pointer; }
+      .dropzone.drag { border-color: #2563eb; background: #eff6ff; }
+      .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; }
+      button { background: #2563eb; color: #fff; border: none; padding: 9px 16px; border-radius: 6px; cursor: pointer; font-family: inherit; font-weight: bold; }
+      button.sec { background: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; font-weight: normal; }
+      button:disabled { opacity: 0.6; cursor: not-allowed; }
+      .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+      .stat { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; }
+      .stat span { display: block; font-size: 12px; color: #64748b; margin-bottom: 4px; }
+      .stat strong { font-size: 16px; }
+      #canvas { width: 100%; height: 540px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fafafa; margin-top: 10px; }
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .err { background: #fef2f2; color: #991b1b; padding: 10px; border-radius: 6px; margin-top: 10px; }
+      .warn { background: #fffbeb; border-right: 4px solid #d97706; padding: 8px 10px; border-radius: 4px; margin-bottom: 6px; font-size: 13px; }
+      .hidden { display: none; }
+      ul { padding-right: 18px; margin: 6px 0; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <div>
+          <h1>مبدل PMX به BPMN 2.0</h1>
+          <p>تبدیل فایل‌های خروجی ProcessMaker (.pmx / .xml) به استاندارد BPMN 2.0</p>
+        </div>
+        <button id="downloadBtn" class="hidden">دانلود فایل .bpmn</button>
+      </header>
+
+      <div class="card">
+        <div id="dropzone" class="dropzone">
+          <input id="fileInput" type="file" accept=".pmx,.xml" class="hidden" />
+          <strong>فایل .pmx یا .xml را اینجا بکشید و رها کنید (یا کلیک کنید)</strong>
+        </div>
+        <div id="fileBar" class="row hidden">
+          <span id="fileInfo"></span>
+          <button id="convertBtn">تبدیل به BPMN</button>
+        </div>
+        <div id="errorBox" class="err hidden"></div>
+      </div>
+
+      <div id="resultArea" class="hidden">
+        <div class="stats">
+          <div class="stat"><span>نام فرآیند</span><strong id="stName">-</strong></div>
+          <div class="stat"><span>نسخه ProcessMaker</span><strong id="stVer">-</strong></div>
+          <div class="stat"><span>المان‌های تبدیل‌شده / کل</span><strong id="stCount">-</strong></div>
+          <div class="stat"><span>هشدارها / خطاها</span><strong id="stIssues">-</strong></div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="margin-top:0">
+            <strong>پیش‌نمایش نمودار BPMN 2.0</strong>
+            <div>
+              <button class="sec" onclick="zoom(0.2)">بزرگ‌نمایی +</button>
+              <button class="sec" onclick="zoom(-0.2)">کوچک‌نمایی -</button>
+              <button class="sec" onclick="fit()">تنظیم در کادر</button>
+            </div>
+          </div>
+          <div id="canvas"></div>
+        </div>
+
+        <div class="grid2">
+          <div class="card">
+            <h3>هشدارها و خطاهای اعتبارسنجی</h3>
+            <div id="issuesList"></div>
+          </div>
+          <div class="card">
+            <h3>موارد غیرقابل تبدیل خودکار (DynaForm / Trigger)</h3>
+            <div id="artifactsList"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const dropzone = document.getElementById("dropzone");
+      const fileInput = document.getElementById("fileInput");
+      const fileBar = document.getElementById("fileBar");
+      const fileInfo = document.getElementById("fileInfo");
+      const convertBtn = document.getElementById("convertBtn");
+      const downloadBtn = document.getElementById("downloadBtn");
+      const errorBox = document.getElementById("errorBox");
+      const resultArea = document.getElementById("resultArea");
+
+      let selectedFile = null;
+      let lastXml = "";
+      let lastFilename = "converted.bpmn";
+      const viewer = new BpmnJS({ container: "#canvas" });
+
+      dropzone.onclick = () => fileInput.click();
+      dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add("drag"); };
+      dropzone.ondragleave = () => dropzone.classList.remove("drag");
+      dropzone.ondrop = (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("drag");
+        if (e.dataTransfer.files.length) pickFile(e.dataTransfer.files[0]);
+      };
+      fileInput.onchange = () => { if (fileInput.files.length) pickFile(fileInput.files[0]); };
+
+      function pickFile(file) {
+        selectedFile = file;
+        fileInfo.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+        fileBar.classList.remove("hidden");
+        errorBox.classList.add("hidden");
+      }
+
+      convertBtn.onclick = async () => {
+        if (!selectedFile) return;
+        convertBtn.disabled = true;
+        convertBtn.textContent = "در حال تبدیل...";
+        errorBox.classList.add("hidden");
+
+        try {
+          const fd = new FormData();
+          fd.append("file", selectedFile);
+          const res = await fetch("/api/convert", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || `خطای سرور (${res.status})`);
+
+          lastXml = data.bpmn_xml;
+          lastFilename = data.report.original_filename.replace(/\.(pmx|xml)$/i, "") + ".bpmn";
+
+          document.getElementById("stName").textContent = data.report.process_name;
+          document.getElementById("stVer").textContent = data.report.detected_pm_version;
+          document.getElementById("stCount").textContent = `${data.report.mapped_elements} / ${data.report.detected_elements}`;
+          document.getElementById("stIssues").textContent = `${data.report.warning_count} / ${data.report.error_count}`;
+
+          const issuesEl = document.getElementById("issuesList");
+          issuesEl.innerHTML = "";
+          const allIssues = [...data.report.errors, ...data.report.warnings];
+          if (!allIssues.length) {
+            issuesEl.innerHTML = "<p>هیچ خطا یا هشداری وجود ندارد.</p>";
+          } else {
+            allIssues.forEach((i) => {
+              const div = document.createElement("div");
+              div.className = i.severity === "error" ? "err" : "warn";
+              div.textContent = `[${i.code}] ${i.message}`;
+              issuesEl.appendChild(div);
+            });
+          }
+
+          const artEl = document.getElementById("artifactsList");
+          artEl.innerHTML = "";
+          const arts = data.report.non_migratable_artifacts || {};
+          const keys = Object.keys(arts);
+          if (!keys.length) {
+            artEl.innerHTML = "<p>موردی یافت نشد.</p>";
+          } else {
+            keys.forEach((k) => {
+              const h = document.createElement("strong");
+              h.textContent = `${k.toUpperCase()} (${arts[k].length})`;
+              const ul = document.createElement("ul");
+              arts[k].forEach((item) => {
+                const li = document.createElement("li");
+                li.textContent = `${item.name} — ${item.details}`;
+                ul.appendChild(li);
+              });
+              artEl.appendChild(h);
+              artEl.appendChild(ul);
+            });
+          }
+
+          resultArea.classList.remove("hidden");
+          downloadBtn.classList.remove("hidden");
+          await viewer.importXML(lastXml);
+          viewer.get("canvas").zoom("fit-viewport");
+        } catch (err) {
+          errorBox.textContent = err.message;
+          errorBox.classList.remove("hidden");
+        } finally {
+          convertBtn.disabled = false;
+          convertBtn.textContent = "تبدیل به BPMN";
+        }
+      };
+
+      downloadBtn.onclick = () => {
+        const blob = new Blob([lastXml], { type: "application/xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = lastFilename;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      window.zoom = (delta) => {
+        const c = viewer.get("canvas");
+        c.zoom(Math.max(0.2, Math.min(4, c.zoom() + delta)));
+      };
+      window.fit = () => viewer.get("canvas").zoom("fit-viewport");
+    </script>
+  </body>
+</html>
